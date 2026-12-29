@@ -1,10 +1,34 @@
-import io, json, os, zipfile
+import base64, io, json, os, time, zipfile
 import pandas as pd, plotly.express as px, streamlit as st, torch
 from PIL import Image
 from torchvision.transforms.functional import to_tensor, to_pil_image
 from models import Z, generator, detector
 
 st.set_page_config(page_title="AI Image Lab", layout="wide")
+
+st.markdown("""<style>
+.block-container{max-width:1000px}
+.hero{padding:28px;border-radius:14px;background:#0f2a3f;color:#eaf6ff;margin-bottom:20px}
+.hero h1{color:#eaf6ff;margin:0;padding:0}
+.stButton>button,.stDownloadButton>button{border:2px solid #0fb5a8;border-radius:8px;font-weight:600}
+.stButton>button:hover{background:#0fb5a8;color:#04201e}
+[data-testid="stFileUploader"] section{border:2px dashed #0fb5a8;border-radius:12px}
+[data-testid="stMetric"]{border:1px solid #0fb5a855;border-radius:10px;padding:10px}
+.scan{position:relative;width:320px;max-width:100%;overflow:hidden;border-radius:12px;border:2px solid #0fb5a8}
+.scan img{width:100%;display:block}
+.scan.on::after{content:"";position:absolute;left:0;right:0;height:60px;top:-60px;
+ background:linear-gradient(transparent,#0fe8d566);border-bottom:3px solid #0fe8d5;
+ animation:sweep 1.2s linear infinite}
+.scan.on::before{content:"";position:absolute;inset:0;z-index:1;
+ background:repeating-linear-gradient(0deg,#0fe8d522 0 1px,transparent 1px 16px),
+ repeating-linear-gradient(90deg,#0fe8d522 0 1px,transparent 1px 16px)}
+@keyframes sweep{to{top:100%}}
+@media (prefers-reduced-motion:reduce){.scan.on::after{animation:none;top:40%}}
+</style>""", unsafe_allow_html=True)
+
+def frame(img, scanning=False):
+    data = base64.b64encode(png(img)).decode()
+    return f'<div class="scan {"on" if scanning else ""}"><img src="data:image/png;base64,{data}"></div>'
 
 @st.cache_resource
 def load(name):  # None if the model has not been trained yet
@@ -21,8 +45,8 @@ def missing():
 def png(img):
     b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
 
-st.title("AI Image Lab")
-st.caption("Detect AI-generated images. Create new images with deep learning.")
+st.markdown('<div class="hero"><h1>AI Image Lab</h1>Detect AI-generated images. '
+            'Create new images with deep learning.</div>', unsafe_allow_html=True)
 page = st.sidebar.radio("Go to", ["Home", "AI image detector", "DCGAN generator",
                                   "Model performance", "About"])
 
@@ -47,14 +71,20 @@ elif page == "AI image detector":
             img = Image.open(f).convert("RGB")
         except Exception as e:
             st.error(f"Could not read this image. {e}"); st.stop()
-        st.image(img, width=256)
+        view = st.empty()
+        view.markdown(frame(img), unsafe_allow_html=True)
         if st.button("Analyze image"):
+            view.markdown(frame(img, scanning=True), unsafe_allow_html=True)
+            with st.spinner("Scanning image..."):
+                time.sleep(2.5)  # lets the scan animation play
+            view.markdown(frame(img), unsafe_allow_html=True)
             x = to_tensor(img.resize((32, 32))) * 2 - 1
             with torch.no_grad():
                 ai = torch.sigmoid(model(x[None])).item()
             label = "AI-GENERATED" if ai > 0.5 else "REAL IMAGE"
             (st.error if ai > 0.5 else st.success)(f"Prediction: {label} ({max(ai, 1-ai):.1%})")
-            st.write(f"Real: {1-ai:.1%}, AI-generated: {ai:.1%}")
+            a, b = st.columns(2)
+            a.metric("Real", f"{1-ai:.1%}"); b.metric("AI-generated", f"{ai:.1%}")
             st.write("The CNN compared the 32×32 pixel patterns with what it learned from both classes.")
             st.plotly_chart(px.bar(x=["Real", "AI-generated"], y=[1-ai, ai], range_y=[0, 1]))
             st.session_state.history.append({"file": f.name, "result": label, "ai_probability": ai})
